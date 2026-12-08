@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cotizaciones de proveedores</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar" class="hidden">
+  <div class="brand" id="brand">Cotizaciones</div>
+  <nav id="nav"></nav>
+  <div class="right">
+    <div class="lang" id="langSwitch"><button data-l="es">ES</button><button data-l="en">EN</button></div>
+    <span id="who"></span>
+    <button class="btn ghost sm" id="logout"></button>
+  </div>
+</header>
+<main id="app"><div class="loading">…</div></main>
+<div id="toast"></div>
+<script src="vendor/supabase.js"></script>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/jspdf.plugin.autotable.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
