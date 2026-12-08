@@ -2,7 +2,8 @@
 'use strict';
 const sb = supabase.createClient(APP_CONFIG.url, APP_CONFIG.key);
 const BUCKET = 'product-images';
-const S = { session: null, profile: null, lang: localStorage.getItem('lang') || 'es', settings: null, isAdmin: false };
+const S = { session: null, profile: null, lang: localStorage.getItem('lang') || 'es', settings: null, isAdmin: false, preview: null };
+try { S.preview = JSON.parse(sessionStorage.getItem('preview') || 'null'); } catch (e) { }
 
 /* ---------------- i18n ---------------- */
 const T = {
@@ -39,6 +40,8 @@ const T = {
     returnedMsg: 'Alsasa te regresó la cotización con este comentario:', priceHint: 'Precio unitario por pieza (USD)', yourQuote: 'Tu cotización',
     filterCode: 'Filtrar por código o proveedor…', dueBy: 'Responder antes de', submittedOn: 'Enviada el', lastPrice: 'Último precio', prevPrice: 'Precio anterior',
     confirmDelete: '¿Seguro que deseas borrar?', password8: 'Contraseña (mín. 8)', generatePwd: 'Generar', created: 'Creado', copyCreds: 'Copia y envía estos datos al proveedor:',
+    supplierView: 'Vista proveedor', previewAs: 'Estás viendo el portal como lo ve', exitPreview: 'Salir de la vista proveedor', chooseSupplier: 'Elige el proveedor', anySupplier: 'Proveedor genérico (sin datos de ninguno)',
+    previewDraft: 'Borrador: el proveedor todavía no la ve', previewNoEdit: 'Vista previa: los campos están bloqueados para que no cambies la cotización del proveedor.',
     headerTab: 'Datos y condiciones', portalUrl: 'Dirección del portal', noSuppliers: 'Aún no has invitado proveedores.', noItems: 'Aún no hay artículos.', all: 'Todos'
   },
   en: {
@@ -73,6 +76,8 @@ const T = {
     returnedMsg: 'Alsasa returned your quotation with this comment:', priceHint: 'Unit price per piece (USD)', yourQuote: 'Your quotation',
     filterCode: 'Filter by code or supplier…', dueBy: 'Please answer by', submittedOn: 'Submitted on', lastPrice: 'Last price', prevPrice: 'Previous price',
     confirmDelete: 'Are you sure you want to delete?', password8: 'Password (min. 8)', generatePwd: 'Generate', created: 'Created', copyCreds: 'Copy and send these details to the supplier:',
+    supplierView: 'Supplier view', previewAs: 'You are viewing the portal as', exitPreview: 'Exit supplier view', chooseSupplier: 'Choose supplier', anySupplier: 'Generic supplier',
+    previewDraft: 'Draft: the supplier cannot see it yet', previewNoEdit: 'Preview: fields are locked.',
     headerTab: 'Header & terms', portalUrl: 'Portal address', noSuppliers: 'No suppliers invited yet.', noItems: 'No items yet.', all: 'All'
   }
 };
@@ -225,12 +230,19 @@ async function loadProfile() {
 }
 function shell() {
   $('#topbar').classList.remove('hidden');
-  const links = S.isAdmin ? [['#/rfqs', 'rfqs'], ['#/catalog', 'catalog'], ['#/suppliers', 'suppliers'], ['#/history', 'history'], ['#/settings', 'settings']] : [['#/my', 'myRfqs']];
+  const PV = S.isAdmin && S.preview;
+  const links = S.isAdmin && !PV ? [['#/rfqs', 'rfqs'], ['#/catalog', 'catalog'], ['#/suppliers', 'suppliers'], ['#/history', 'history'], ['#/settings', 'settings']] : [['#/my', 'myRfqs']];
   $('#nav').innerHTML = links.map(([h, k]) => `<a href="${h}" class="${location.hash.startsWith(h.split('/').slice(0, 2).join('/')) ? 'on' : ''}">${esc(t(k))}</a>`).join('');
-  $('#brand').textContent = S.isAdmin ? 'Cotizaciones · Alsasa' : 'Alsasa · Supplier portal';
-  $('#who').textContent = (S.profile.full_name || S.profile.email || '') + (S.supplierName ? ' · ' + S.supplierName : '');
+  $('#brand').textContent = S.isAdmin && !PV ? 'Cotizaciones · Alsasa' : 'Alsasa · Supplier portal';
+  $('#who').textContent = PV ? '' : (S.profile.full_name || S.profile.email || '') + (S.supplierName ? ' · ' + S.supplierName : '');
+  let pb = $('#pvbar'); if (!pb) { pb = document.createElement('div'); pb.id = 'pvbar'; $('#topbar').after(pb); }
+  pb.className = PV ? 'pvbar' : 'hidden';
+  pb.innerHTML = PV ? `👁 ${esc(t('previewAs'))}: <b>${esc(S.preview.name)}</b> <button class="btn sm" id="pvExit">${esc(t('exitPreview'))}</button>` : '';
+  if (PV) $('#pvExit').onclick = () => exitPreview();
+  let pvb = $('#pvBtn'); if (!pvb) { pvb = document.createElement('button'); pvb.id = 'pvBtn'; pvb.className = 'btn ghost sm'; $('#topbar .right').prepend(pvb); }
+  pvb.classList.toggle('hidden', !S.isAdmin || !!PV); pvb.textContent = '👁 ' + t('supplierView'); pvb.onclick = () => startPreview();
   $('#logout').textContent = t('logout'); $('#logout').onclick = () => sb.auth.signOut();
-  $$('#langSwitch button').forEach(b => { b.classList.toggle('on', b.dataset.l === S.lang); b.onclick = async () => { S.lang = b.dataset.l; localStorage.setItem('lang', S.lang); sb.from('profiles').update({ lang: S.lang }).eq('id', S.profile.id).then(() => { }); route(); }; });
+  $$('#langSwitch button').forEach(b => { b.classList.toggle('on', b.dataset.l === S.lang); b.onclick = async () => { S.lang = b.dataset.l; if (!PV) { localStorage.setItem('lang', S.lang); sb.from('profiles').update({ lang: S.lang }).eq('id', S.profile.id).then(() => { }); } route(); }; });
   document.documentElement.lang = S.lang;
 }
 async function showLogin() {
@@ -271,6 +283,11 @@ async function route() {
   shell();
   app().innerHTML = '<div class="loading">…</div>';
   try {
+    if (S.isAdmin && S.preview) {
+      if (page === 'quote' && id) return await pageQuote(id);
+      if (page === 'pq' && id) return await pageQuote(null, id);
+      return await pageMy();
+    }
     if (S.isAdmin) {
       if (page === 'rfq' && id) return await pageRfq(id);
       if (page === 'quote' && id) return await pageQuote(id);
@@ -338,6 +355,7 @@ async function pageRfq(id, tab) {
     ${rfq.status === 'draft' ? `<button class="btn ok" id="send">${t('sendToSuppliers')}</button>` : ''}
     ${rfq.status === 'sent' ? `<button class="btn ghost" id="closeR">${t('closeRfq')}</button>` : ''}
     ${rfq.status === 'closed' ? `<button class="btn ghost" id="reopen">${t('reopen')}</button>` : ''}
+    <button class="btn ghost" id="pvRfq">👁 ${t('supplierView')}</button>
     <button class="btn ghost" id="pdfRfq">${t('pdfRfq')}</button>
     <button class="btn ghost" id="dup">${t('duplicate')}</button>
     <button class="btn danger" id="delR">${t('delete')}</button></div>
@@ -358,6 +376,7 @@ async function pageRfq(id, tab) {
     if (items.length) await q(sb.from('rfq_items').insert(items.map(i => ({ rfq_id: n.id, product_id: i.product_id, qty_ctn: i.qty_ctn, pcs_per_ctn: i.pcs_per_ctn, cbm_per_ctn: i.cbm_per_ctn, note: i.note, sort: i.sort }))));
     location.hash = '#/rfq/' + n.id;
   };
+  $('#pvRfq').onclick = () => startPreview(id);
   $('#pdfRfq').onclick = () => pdfDialog({ rfq, items, rs: null, quotes: [], supplierName: '' });
   const body = $('#tabBody');
 
@@ -526,9 +545,38 @@ async function pasteExcel(rfq, items, reload) {
     }]], { width: 700 });
 }
 
+/* ================= Vista proveedor (admin) ================= */
+async function startPreview(rfqId) {
+  let opts;
+  if (rfqId) {
+    const rss = await q(sb.from('rfq_suppliers').select('id, supplier_id, suppliers(name)').eq('rfq_id', rfqId));
+    opts = rss.map(r => ({ id: r.supplier_id, name: r.suppliers.name, rs: r.id }));
+  } else {
+    opts = (await q(sb.from('suppliers').select('id,name').eq('active', true).order('name'))).map(s => ({ id: s.id, name: s.name }));
+  }
+  const go = o => {
+    S.preview = { id: o.id, name: o.name, lang: S.lang, back: rfqId ? '#/rfq/' + rfqId : (location.hash || '#/rfqs') }; sessionStorage.setItem('preview', JSON.stringify(S.preview));
+    S.lang = 'en';
+    location.hash = o.rs ? '#/quote/' + o.rs : (rfqId ? '#/pq/' + rfqId : '#/my'); route();
+  };
+  if (!rfqId && opts.length === 1) return go(opts[0]);
+  const box = document.createElement('div');
+  box.innerHTML = opts.map((o, k) => `<button class="btn ghost" style="display:block;width:100%;margin-bottom:6px;text-align:left" data-k="${k}">${esc(o.name)}</button>`).join('') +
+    (rfqId ? `<button class="btn ghost" style="display:block;width:100%;text-align:left" data-k="g">${esc(t('anySupplier'))}</button>` : '');
+  const m = modal(t('chooseSupplier'), box, [], { width: 460 });
+  $$('[data-k]', box).forEach(b => b.onclick = () => { m.close(); go(b.dataset.k === 'g' ? { id: null, name: t('anySupplier') } : opts[+b.dataset.k]); });
+}
+function exitPreview() {
+  const back = S.preview?.back; S.lang = S.preview?.lang || 'es'; S.preview = null; sessionStorage.removeItem('preview');
+  location.hash = back || '#/rfqs'; route();
+}
+
 /* ================= Cotización (proveedor y admin) ================= */
 async function pageMy() {
-  const rows = await q(sb.from('rfq_suppliers').select('*, rfqs(*)').order('created_at', { ascending: false }));
+  const PV = S.isAdmin && S.preview;
+  let qry = sb.from('rfq_suppliers').select('*, rfqs(*)').order('created_at', { ascending: false });
+  if (PV) qry = qry.eq('supplier_id', S.preview.id || '00000000-0000-0000-0000-000000000000');
+  const rows = await q(qry);
   const counts = {};
   if (rows.length) { const its = await q(sb.from('rfq_items').select('rfq_id').in('rfq_id', rows.map(r => r.rfq_id))); its.forEach(i => counts[i.rfq_id] = (counts[i.rfq_id] || 0) + 1); }
   app().innerHTML = `<h1>${t('myRfqs')}</h1><div class="card" id="tbl"></div>`;
@@ -540,37 +588,42 @@ async function pageMy() {
       { key: 'date', label: t('date'), get: r => r.rfqs.rfq_date, render: r => fmtDate(r.rfqs.rfq_date) },
       { key: 'due', label: t('due'), get: r => r.rfqs.due_date, render: r => fmtDate(r.rfqs.due_date) },
       { key: 'items', label: t('items'), num: true, get: r => counts[r.rfq_id] || 0 },
-      { key: 'status', label: t('status'), render: r => r.rfqs.status === 'closed' ? stTag('closed') : stTag(r.status) },
+      { key: 'status', label: t('status'), render: r => r.rfqs.status === 'closed' ? stTag('closed') : r.rfqs.status === 'draft' ? `<span class="st st-draft">${esc(t('previewDraft'))}</span>` : stTag(r.status) },
     ]
   });
   $('#tbl').appendChild(dt.el);
   if (!rows.length) $('#tbl').innerHTML = `<p class="muted">${t('noData')}</p>`;
 }
 
-async function pageQuote(rsId) {
-  const rs = await q(sb.from('rfq_suppliers').select('*, rfqs(*), suppliers(name)').eq('id', rsId).single());
+async function pageQuote(rsId, previewRfqId) {
+  const PV = !!(S.isAdmin && S.preview), adm = S.isAdmin && !PV;
+  const rs = rsId ? await q(sb.from('rfq_suppliers').select('*, rfqs(*), suppliers(name)').eq('id', rsId).single())
+    : { id: null, status: 'invited', supplier_comment: '', admin_comment: '', suppliers: { name: t('anySupplier') }, rfqs: await q(sb.from('rfqs').select('*').eq('id', previewRfqId).single()) };
   const rfq = rs.rfqs;
   const items = await loadRfqItems(rfq.id);
-  const quotes = await q(sb.from('quotes').select('*').eq('rfq_supplier_id', rsId));
+  const quotes = rsId ? await q(sb.from('quotes').select('*').eq('rfq_supplier_id', rsId)) : [];
   const qm = {}; quotes.forEach(x => qm[x.rfq_item_id] = x);
   const u = await signUrls(items.map(i => mainImg(i.products)?.path));
   const editable = !S.isAdmin && rfq.status === 'sent' && ['invited', 'in_progress', 'returned'].includes(rs.status);
+  const looks = editable || (PV && ['draft', 'sent'].includes(rfq.status) && ['invited', 'in_progress', 'returned'].includes(rs.status));
+  const dis = PV ? 'disabled' : '';
   let prev = {};
-  if (S.isAdmin && items.length) {
+  if (adm && items.length) {
     const hist = await q(sb.from('price_history').select('product_id,unit_price,rfq_date,po_number,supplier').in('product_id', items.map(i => i.product_id)).neq('po_number', rfq.po_number).order('rfq_date', { ascending: false }));
     hist.forEach(h => { if (!prev[h.product_id]) prev[h.product_id] = h; });
   }
   const rows = items.map(i => ({ ...i, q: qm[i.id] || { unit_price: null, comment: '' } }));
   const amt = r => r.q.unit_price == null ? null : r.q.unit_price * r.pcs_per_ctn * r.qty_ctn;
   app().innerHTML = `
-    <div class="row"><a href="${S.isAdmin ? '#/rfq/' + rfq.id : '#/my'}">${t('back')}</a></div>
-    <div class="row"><h1>${S.isAdmin ? esc(rs.suppliers.name) + ' · ' : t('yourQuote') + ' · '}${esc(rfq.po_number)} ${rfq.title ? '· ' + esc(rfq.title) : ''}</h1>${rfq.status === 'closed' ? stTag('closed') : stTag(rs.status)}<span class="spacer"></span><span id="svd" class="saved"></span>
+    <div class="row"><a href="${adm ? '#/rfq/' + rfq.id : '#/my'}">${t('back')}</a></div>
+    <div class="row"><h1>${adm ? esc(rs.suppliers.name) + ' · ' : t('yourQuote') + ' · '}${esc(rfq.po_number)} ${rfq.title ? '· ' + esc(rfq.title) : ''}</h1>${rfq.status === 'closed' ? stTag('closed') : stTag(rs.status)}<span class="spacer"></span><span id="svd" class="saved"></span>
       <button class="btn ghost" id="pdf">${t('pdf')}</button>
-      ${S.isAdmin && rs.status === 'submitted' ? `<button class="btn ok" id="appr">${t('approve')}</button><button class="btn ghost" id="ret">${t('returnQ')}</button>` : ''}
-      ${S.isAdmin && rs.status === 'approved' ? `<button class="btn ghost" id="ret">${t('returnQ')}</button>` : ''}
-      ${editable ? `<button class="btn ok" id="submit">${t('submitQuote')}</button>` : ''}</div>
+      ${adm && rs.status === 'submitted' ? `<button class="btn ok" id="appr">${t('approve')}</button><button class="btn ghost" id="ret">${t('returnQ')}</button>` : ''}
+      ${adm && rs.status === 'approved' ? `<button class="btn ghost" id="ret">${t('returnQ')}</button>` : ''}
+      ${looks ? `<button class="btn ok" id="submit" ${dis}>${t('submitQuote')}</button>` : ''}</div>
+    ${PV && rfq.status === 'draft' ? `<div class="banner warn">${t('previewDraft')}</div>` : ''}${PV ? `<p class="muted small">${t('previewNoEdit')}</p>` : ''}
     ${rs.status === 'returned' && rs.admin_comment ? `<div class="banner warn">${t('returnedMsg')} <b>${esc(rs.admin_comment)}</b></div>` : ''}
-    ${!S.isAdmin && rs.status === 'submitted' ? `<div class="banner ok">${t('quoteSubmitted')}</div>` : ''}
+    ${!adm && rs.status === 'submitted' ? `<div class="banner ok">${t('quoteSubmitted')}</div>` : ''}
     <div class="card"><div class="grid small">
       <div><span class="muted">${t('date')}</span><br><b>${fmtDate(rfq.rfq_date)}</b></div>
       ${rfq.due_date ? `<div><span class="muted">${t('dueBy')}</span><br><b>${fmtDate(rfq.due_date)}</b></div>` : ''}
@@ -580,13 +633,13 @@ async function pageQuote(rsId) {
       ${rfq.containers ? `<div><span class="muted">${t('containers')}</span><br><b>${esc(rfq.containers)}</b></div>` : ''}
       ${rfq.remarks ? `<div class="full"><span class="muted">${t('remarks')}</span><br>${esc(rfq.remarks)}</div>` : ''}
     </div></div>
-    ${editable ? `<p class="muted small">${t('priceHint')}</p>` : ''}
+    ${looks ? `<p class="muted small">${t('priceHint')}</p>` : ''}
     <div class="card" id="qtbl"></div>
     <div class="card"><label class="f">${t('generalComment')}<textarea id="gc" ${editable ? '' : 'disabled'}>${esc(rs.supplier_comment || '')}</textarea></label>
-    ${S.isAdmin ? `<br><label class="f">${t('adminComment')}<textarea id="ac">${esc(rs.admin_comment || '')}</textarea></label>` : ''}</div>`;
+    ${adm ? `<br><label class="f">${t('adminComment')}<textarea id="ac">${esc(rs.admin_comment || '')}</textarea></label>` : ''}</div>`;
   const cols = [
     { key: 'img', label: t('photo'), nosort: true, render: r => thumbHtml(r.products, u) },
-    { key: 'code', label: t('code'), get: r => r.products.code, render: r => `<b>${esc(r.products.code)}</b>${S.isAdmin && r.products.supplier_ref ? `<div class="small muted">${esc(r.products.supplier_ref)}</div>` : ''}` },
+    { key: 'code', label: t('code'), get: r => r.products.code, render: r => `<b>${esc(r.products.code)}</b>${adm && r.products.supplier_ref ? `<div class="small muted">${esc(r.products.supplier_ref)}</div>` : ''}` },
     {
       key: 'desc', label: t('description'), get: r => pName(r.products), render: r => {
         const p = r.products; const sp = pSpecs(p);
@@ -597,12 +650,12 @@ async function pageQuote(rsId) {
     { key: 'qty_ctn', label: t('ctns'), num: true, render: r => fmt(r.qty_ctn) },
     { key: 'pcs', label: t('pcs'), num: true, get: r => r.qty_ctn * r.pcs_per_ctn, render: r => fmt(r.qty_ctn * r.pcs_per_ctn) },
     { key: 'cbmt', label: t('cbmTotal'), num: true, get: r => r.qty_ctn * (+r.cbm_per_ctn || 0), render: r => fmt(r.qty_ctn * (+r.cbm_per_ctn || 0), 3) },
-    { key: 'price', label: t('unitPrice') + ' USD', num: true, get: r => r.q.unit_price == null ? null : +r.q.unit_price, render: r => editable ? `<input class="cell" data-f="price" type="number" min="0" step="0.0001" value="${r.q.unit_price ?? ''}">` : fmtP(r.q.unit_price) },
+    { key: 'price', label: t('unitPrice') + ' USD', num: true, get: r => r.q.unit_price == null ? null : +r.q.unit_price, render: r => looks ? `<input class="cell" ${dis} data-f="price" type="number" min="0" step="0.0001" value="${r.q.unit_price ?? ''}">` : fmtP(r.q.unit_price) },
     { key: 'ctnp', label: t('ctnPrice'), num: true, get: r => r.q.unit_price == null ? null : r.q.unit_price * r.pcs_per_ctn, render: r => r.q.unit_price == null ? '' : fmt(r.q.unit_price * r.pcs_per_ctn, 2) },
     { key: 'amt', label: t('amount'), num: true, get: amt, render: r => amt(r) == null ? '' : fmt(amt(r), 2) },
-    { key: 'comment', label: t('comment'), get: r => r.q.comment, render: r => editable ? `<input class="cell wide" data-f="comment" value="${esc(r.q.comment || '')}">` : esc(r.q.comment || '') },
+    { key: 'comment', label: t('comment'), get: r => r.q.comment, render: r => looks ? `<input class="cell wide" ${dis} data-f="comment" value="${esc(r.q.comment || '')}">` : esc(r.q.comment || '') },
   ];
-  if (S.isAdmin) cols.push({ key: 'prev', label: t('prevPrice'), num: true, get: r => prev[r.product_id]?.unit_price, render: r => { const h = prev[r.product_id]; if (!h) return ''; const d = r.q.unit_price != null ? (r.q.unit_price - h.unit_price) / h.unit_price : null; return `<span title="${esc(h.supplier + ' · ' + h.po_number + ' · ' + h.rfq_date)}">${fmtP(h.unit_price)}</span>${d != null && Math.abs(d) > 0.0001 ? `<div class="small" style="color:${d > 0 ? 'var(--bad)' : 'var(--ok)'}">${d > 0 ? '+' : ''}${(d * 100).toFixed(1)}%</div>` : ''}`; } });
+  if (adm) cols.push({ key: 'prev', label: t('prevPrice'), num: true, get: r => prev[r.product_id]?.unit_price, render: r => { const h = prev[r.product_id]; if (!h) return ''; const d = r.q.unit_price != null ? (r.q.unit_price - h.unit_price) / h.unit_price : null; return `<span title="${esc(h.supplier + ' · ' + h.po_number + ' · ' + h.rfq_date)}">${fmtP(h.unit_price)}</span>${d != null && Math.abs(d) > 0.0001 ? `<div class="small" style="color:${d > 0 ? 'var(--bad)' : 'var(--ok)'}">${d > 0 ? '+' : ''}${(d * 100).toFixed(1)}%</div>` : ''}`; } });
   const dt = DataTable({
     id: 'quote', rows, columns: cols,
     footer: rs_ => { const s = rs_.reduce((a, r) => (a.c += r.qty_ctn, a.p += r.qty_ctn * r.pcs_per_ctn, a.v += r.qty_ctn * (+r.cbm_per_ctn || 0), a.a += amt(r) || 0, a.n += r.q.unit_price != null ? 1 : 0, a), { c: 0, p: 0, v: 0, a: 0, n: 0 }); return { code: t('total'), qty_ctn: fmt(s.c), pcs: fmt(s.p), cbmt: fmt(s.v, 3), price: `<span class="small ${s.n < rs_.length ? 'miss' : 'muted'}">${s.n}/${rs_.length}</span>`, amt: 'USD ' + fmt(s.a, 2) }; },
@@ -622,8 +675,8 @@ async function pageQuote(rsId) {
   const saveQ = r => { pending.set(r.id, r); flush(); };
   $('#qtbl').appendChild(dt.el); bindThumbs(dt.tbody, items.map(i => i.products));
   if (editable) $('#gc').addEventListener('input', debounce(async e => { await q(sb.from('rfq_suppliers').update({ supplier_comment: e.target.value || null }).eq('id', rsId)); $('#svd').textContent = '✓ ' + t('saved'); }, 700));
-  if (S.isAdmin) $('#ac').addEventListener('input', debounce(async e => { await q(sb.from('rfq_suppliers').update({ admin_comment: e.target.value || null }).eq('id', rsId)); $('#svd').textContent = '✓ ' + t('saved'); }, 700));
-  $('#submit') && ($('#submit').onclick = async () => {
+  if (adm) $('#ac').addEventListener('input', debounce(async e => { await q(sb.from('rfq_suppliers').update({ admin_comment: e.target.value || null }).eq('id', rsId)); $('#svd').textContent = '✓ ' + t('saved'); }, 700));
+  !PV && $('#submit') && ($('#submit').onclick = async () => {
     flush(); await new Promise(r => setTimeout(r, 800));
     const miss = rows.filter(r => r.q.unit_price == null).length;
     if (miss && !confirm(`${miss} ${t('missingPrices')}`)) return;

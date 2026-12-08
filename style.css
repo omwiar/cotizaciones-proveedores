@@ -113,3 +113,4 @@ details.specs pre{white-space:pre-wrap;font:11.5px/1.35 system-ui,sans-serif;mar
 @media (max-width:700px){header#topbar{flex-wrap:wrap}.grid .wide{grid-column:auto}}
 
 td[data-c=code],td[data-c=amt],td[data-c=price],td[data-c=ctnp],tfoot td{white-space:nowrap}
+.pvbar{background:#fef3c7;color:#78350f;border-bottom:1px solid #f3d19c;padding:7px 16px;display:flex;gap:12px;align-items:center;position:sticky;top:44px;z-index:19}
